@@ -116,7 +116,7 @@ _(planned)_ kube-prometheus-stack (Prometheus, Grafana, Alertmanager).
 
 ## Failure Scenarios
 
-Each scenario is a script in `chaos/` that injects the failure, waits, and records what happened. The record shows whether an alert fired, how long detection took and how the service recovered.
+Each scenario is a script in `chaos/` that injects the failure, waits, and records what happened. The record shows whether an alert fired, how long detection took and how the service recovered. Experiments run by hand so far are logged in [chaos/manual-experiments.md](chaos/manual-experiments.md).
 
 1. Bad image tag (`notifier`) · 2. Wrong Redis URL in ConfigMap · 3. Memory limit too low (`scraper` OOMKilled) · 4. Deleted or misnamed Service · 5. NetworkPolicy blocks `api` → Postgres · 6. Secret rotated with a wrong DB password · 7. Replicas scaled to 0 · 8. Bad readiness probe path · 9. Upstream feed changes (scraper finds nothing) · 10. Telegram rate limiting (queue backs up) · 11. Postgres PVC full · 12. Node drained or killed · 13. CPU limit too low under load · 14. Wrong timezone/env causing duplicate notifications
 
@@ -229,7 +229,7 @@ Only the Telegram chat ID and the user's subscriptions are stored. `/delete` era
 
 - [x] `alerts-core`, first migration, `scraper` for ice.uniwa.gr with conditional requests, JSON logs, `SIGTERM` shutdown, unit + DB tests
 - [x] `/healthz` + `/metrics` on the scraper, scraper Dockerfile, `robots.txt` check
-- [ ] Deploy to k3d by hand (Postgres StatefulSet, scraper Deployment, ConfigMap, Secret, probes, limits) and break it on purpose
+- [x] Deploy to k3d by hand (Postgres StatefulSet, scraper Deployment, ConfigMap, Secret, probes, limits) and break it on purpose
 - [ ] Redis + `notifier` (Telegram to one user)
 - [ ] `api` + sign-ups, launch to GDG members
 - [ ] Helm chart, default-deny NetworkPolicies, HPA on `api`, Prometheus/Grafana, SLOs, CI to GHCR

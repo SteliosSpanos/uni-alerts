@@ -11,6 +11,9 @@ Each decision lists what was chosen, the alternatives, why, and what it costs. D
 | D6 | [Health server inside the scraper's event loop](#d6-health-server-inside-the-scrapers-event-loop) | 2026-12-10 |
 | D7 | [Liveness means the loop is alive](#d7-liveness-means-the-loop-is-alive) | 2026-12-10 |
 | D8 | [Images ship only the virtualenv](#d8-images-ship-only-the-virtualenv) | 2026-12-10 |
+| D9 | [A separate migration image](#d9-a-separate-migration-image) | 2026-12-16 |
+| D10 | [Secrets in a gitignored manifest](#d10-secrets-in-a-gitignored-manifest) | 2026-12-16 |
+| D11 | [RollingUpdate for the scraper](#d11-rollingupdate-for-the-scraper) | 2026-12-16 |
 
 ## D1. Async SQLAlchemy + asyncpg
 
@@ -60,3 +63,24 @@ Each decision lists what was chosen, the alternatives, why, and what it costs. D
 - **Alternatives:** single stage with uv and sources (simpler, bigger); copy sources plus editable install.
 - **Why:** no build tools or source tree in the runtime image, and cached dependency layers.
 - **Cost:** every workspace member's `pyproject.toml` must be copied in each Dockerfile, and both stages must use the same base image.
+
+## D9. A separate migration image
+
+- **Decision:** migrations run as a Kubernetes Job from their own image (`migrations/Dockerfile`). It installs `alerts-core` with the `migrate` extra (Alembic) and contains `alembic.ini` and `migrations/`. The service images contain no Alembic.
+- **Alternatives:** put Alembic and `migrations/` in the scraper image (one image, but every service carries migration tooling and DDL rights are tied to a service); run migrations at service start (replicas race each other, see D2); an `initContainer` on each service (reruns on every pod start).
+- **Why:** the schema changes once per deploy, not once per pod. The Job runs to completion, its logs and exit code show whether the schema is up to date, and service images stay small.
+- **Cost:** a second Dockerfile to maintain, and `uv.lock` must be regenerated when the `migrate` extra changes (the `--frozen` build fails otherwise). The image must be rebuilt and imported whenever a migration changes. A Job's pod template cannot be edited, so a rerun means deleting the Job first.
+
+## D10. Secrets in a gitignored manifest
+
+- **Decision:** the two Secrets (`postgres-secret`, `app-secret`) live in `deploy/k8s/secrets.yaml`, generated from `.env` and listed in `.gitignore`. It is applied with the other manifests, but never committed.
+- **Alternatives:** `kubectl create secret ... --from-literal` (nothing on disk, but not rerunnable and not written down anywhere); a committed Secret manifest (base64 is not encryption and Git history keeps it forever); Sealed Secrets or SOPS (encrypted in Git, the usual best practice); External Secrets Operator with AWS (best for the EC2 phase).
+- **Why:** one cluster, one person and a throwaway local password. A plain manifest keeps the deploy a single `kubectl apply -f deploy/k8s/` and the secret out of the repository.
+- **Cost:** plaintext secrets sit in a file on disk, and a forced `git add -f` would leak them. The cluster cannot be rebuilt from Git alone. Superseded when the Helm chart and EC2 deployment arrive, with Sealed Secrets or External Secrets.
+
+## D11. RollingUpdate for the scraper
+
+- **Decision:** the scraper Deployment keeps the default `RollingUpdate` strategy with one replica.
+- **Alternatives:** `Recreate` (old pod stops first, so two scrapers never overlap and the site gets no extra requests, but every deploy has a gap, and a broken release takes the service down).
+- **Why:** in the break-it experiments, a bad image tag and a failing readiness probe both left the old pod running while the new one never became Ready, so a bad release caused no outage. Two pods overlapping for a few seconds is safe: the unique constraint on `(source_id, external_id)` decides which one gets each new ID (D4).
+- **Cost:** during a rollout the site can get two requests in the same cycle. A stuck rollout also stays unnoticed unless something alerts on a Deployment that is not fully updated.
