@@ -118,7 +118,24 @@ _(planned)_ kube-prometheus-stack (Prometheus, Grafana, Alertmanager).
 
 Each scenario is a script in `chaos/` that injects the failure, waits, and records what happened. The record shows whether an alert fired, how long detection took and how the service recovered. Experiments run by hand so far are logged in [chaos/manual-experiments.md](chaos/manual-experiments.md).
 
-1. Bad image tag (`notifier`) · 2. Wrong Redis URL in ConfigMap · 3. Memory limit too low (`scraper` OOMKilled) · 4. Deleted or misnamed Service · 5. NetworkPolicy blocks `api` → Postgres · 6. Secret rotated with a wrong DB password · 7. Replicas scaled to 0 · 8. Bad readiness probe path · 9. Upstream feed changes (scraper finds nothing) · 10. Telegram rate limiting (queue backs up) · 11. Postgres PVC full · 12. Node drained or killed · 13. CPU limit too low under load · 14. Wrong timezone/env causing duplicate notifications
+| #  | Scenario                                              | Status                   |
+| -- | ----------------------------------------------------- | ------------------------ |
+| 1  | Bad image tag (`notifier`)                            | tried by hand (`scraper`) |
+| 2  | Wrong Redis URL in ConfigMap                          | planned                  |
+| 3  | Memory limit too low (`scraper` OOMKilled)            | tried by hand            |
+| 4  | Deleted or misnamed Service                           | planned                  |
+| 5  | NetworkPolicy blocks `api` → Postgres                 | planned                  |
+| 6  | Secret rotated with a wrong DB password               | planned                  |
+| 7  | Replicas scaled to 0                                  | planned                  |
+| 8  | Bad readiness probe path                              | tried by hand            |
+| 9  | Upstream feed changes (scraper finds nothing)         | planned                  |
+| 10 | Telegram rate limiting (queue backs up)               | planned                  |
+| 11 | Postgres PVC full                                     | planned                  |
+| 12 | Node drained or killed                                | planned                  |
+| 13 | CPU limit too low under load                          | planned                  |
+| 14 | Wrong timezone/env causing duplicate notifications   | planned                  |
+
+A Postgres outage (pod deleted, then scaled to 0) was also tried by hand. None of these has a script in `chaos/` yet.
 
 ---
 
