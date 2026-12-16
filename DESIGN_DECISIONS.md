@@ -8,12 +8,12 @@ Each decision lists what was chosen, the alternatives, why, and what it costs. D
 | D2 | [Alembic migrations, run separately](#d2-alembic-migrations-run-separately-from-the-services) | 2026-12-07 |
 | D3 | [First scrape is a silent baseline](#d3-first-scrape-of-a-source-is-a-silent-baseline) | 2026-12-07 |
 | D4 | [Edited posts are ignored](#d4-edited-posts-are-ignored)                  | 2026-12-07 |
-| D6 | [Health server inside the scraper's event loop](#d6-health-server-inside-the-scrapers-event-loop) | 2026-12-10 |
-| D7 | [Liveness means the loop is alive](#d7-liveness-means-the-loop-is-alive) | 2026-12-10 |
-| D8 | [Images ship only the virtualenv](#d8-images-ship-only-the-virtualenv) | 2026-12-10 |
-| D9 | [A separate migration image](#d9-a-separate-migration-image) | 2026-12-16 |
-| D10 | [Secrets in a gitignored manifest](#d10-secrets-in-a-gitignored-manifest) | 2026-12-16 |
-| D11 | [RollingUpdate for the scraper](#d11-rollingupdate-for-the-scraper) | 2026-12-16 |
+| D5 | [Health server inside the scraper's event loop](#d5-health-server-inside-the-scrapers-event-loop) | 2026-12-10 |
+| D6 | [Liveness means the loop is alive](#d6-liveness-means-the-loop-is-alive) | 2026-12-10 |
+| D7 | [Images ship only the virtualenv](#d7-images-ship-only-the-virtualenv) | 2026-12-10 |
+| D8 | [A separate migration image](#d8-a-separate-migration-image) | 2026-12-16 |
+| D9 | [Secrets in a gitignored manifest](#d9-secrets-in-a-gitignored-manifest) | 2026-12-16 |
+| D10 | [RollingUpdate for the scraper](#d10-rollingupdate-for-the-scraper) | 2026-12-16 |
 
 ## D1. Async SQLAlchemy + asyncpg
 
@@ -43,42 +43,42 @@ Each decision lists what was chosen, the alternatives, why, and what it costs. D
 - **Why:** simplest correct dedup; `RETURNING` gives exactly the new IDs to queue. Safe when two scraper pods overlap during a rolling update: the unique constraint decides, and only one pod gets each new ID. The link always points to the live post, so users see the current text.
 - **Cost:** stored title and summary can go stale. That matters if keyword matching ever runs on old rows, or if an edit adds a keyword after the first scrape. Revisit if users report missed "updated" announcements.
 
-## D6. Health server inside the scraper's event loop
+## D5. Health server inside the scraper's event loop
 
 - **Decision:** the scraper runs uvicorn + FastAPI as a task in its own event loop, serving `/healthz`, `/ready` and `/metrics`. uvicorn's signal capture is disabled by overriding `Server.capture_signals`, so `main.py` alone handles `SIGTERM`.
 - **Alternatives:** `prometheus_client.start_http_server` (separate thread, metrics only, no health logic); a hand-written `asyncio.start_server` handler (no dependencies, but own HTTP parsing); a sidecar.
 - **Why:** one process, same stack as the future `api`, and a blocked event loop also stops answering probes.
 - **Cost:** two extra dependencies, and `capture_signals` is not a public uvicorn API, so it must be re-checked on upgrades.
 
-## D7. Liveness means the loop is alive
+## D6. Liveness means the loop is alive
 
 - **Decision:** `/healthz` returns 503 when no cycle has finished for `2 × interval + timeout`. A failed scrape still counts as a finished cycle. `/ready` always returns 200.
 - **Alternatives:** fail liveness when scrapes fail; check the database in `/healthz` or `/ready`.
 - **Why:** restarting the pod fixes a hung loop, not a broken upstream site or database. The scraper receives no traffic, so readiness has nothing to protect.
 - **Cost:** a scraper that fails every cycle looks healthy to Kubernetes. It must be caught by an alert on `scraper_last_success_timestamp_seconds`.
 
-## D8. Images ship only the virtualenv
+## D7. Images ship only the virtualenv
 
 - **Decision:** multi-stage build. Dependencies and workspace packages are installed non-editable into `.venv`, and the runtime stage copies only that, running as UID 10001.
 - **Alternatives:** single stage with uv and sources (simpler, bigger); copy sources plus editable install.
 - **Why:** no build tools or source tree in the runtime image, and cached dependency layers.
 - **Cost:** every workspace member's `pyproject.toml` must be copied in each Dockerfile, and both stages must use the same base image.
 
-## D9. A separate migration image
+## D8. A separate migration image
 
 - **Decision:** migrations run as a Kubernetes Job from their own image (`migrations/Dockerfile`). It installs `alerts-core` with the `migrate` extra (Alembic) and contains `alembic.ini` and `migrations/`. The service images contain no Alembic.
 - **Alternatives:** put Alembic and `migrations/` in the scraper image (one image, but every service carries migration tooling and DDL rights are tied to a service); run migrations at service start (replicas race each other, see D2); an `initContainer` on each service (reruns on every pod start).
 - **Why:** the schema changes once per deploy, not once per pod. The Job runs to completion, its logs and exit code show whether the schema is up to date, and service images stay small.
 - **Cost:** a second Dockerfile to maintain, and `uv.lock` must be regenerated when the `migrate` extra changes (the `--frozen` build fails otherwise). The image must be rebuilt and imported whenever a migration changes. A Job's pod template cannot be edited, so a rerun means deleting the Job first.
 
-## D10. Secrets in a gitignored manifest
+## D9. Secrets in a gitignored manifest
 
 - **Decision:** the two Secrets (`postgres-secret`, `app-secret`) live in `deploy/k8s/secrets.yaml`, generated from `.env` and listed in `.gitignore`. It is applied with the other manifests, but never committed.
 - **Alternatives:** `kubectl create secret ... --from-literal` (nothing on disk, but not rerunnable and not written down anywhere); a committed Secret manifest (base64 is not encryption and Git history keeps it forever); Sealed Secrets or SOPS (encrypted in Git, the usual best practice); External Secrets Operator with AWS (best for the EC2 phase).
 - **Why:** one cluster, one person and a throwaway local password. A plain manifest keeps the deploy a single `kubectl apply -f deploy/k8s/` and the secret out of the repository.
 - **Cost:** plaintext secrets sit in a file on disk, and a forced `git add -f` would leak them. The cluster cannot be rebuilt from Git alone. Superseded when the Helm chart and EC2 deployment arrive, with Sealed Secrets or External Secrets.
 
-## D11. RollingUpdate for the scraper
+## D10. RollingUpdate for the scraper
 
 - **Decision:** the scraper Deployment keeps the default `RollingUpdate` strategy with one replica.
 - **Alternatives:** `Recreate` (old pod stops first, so two scrapers never overlap and the site gets no extra requests, but every deploy has a gap, and a broken release takes the service down).

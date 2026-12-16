@@ -37,6 +37,6 @@ Failures injected by hand on the k3d cluster (`demo`, namespace `uni-alerts`) on
 - **Inject (a):** `kubectl -n uni-alerts delete pod postgres-0`
 - **Observed (a):** the StatefulSet recreated the pod in about 10 s. New pod UID, same PVC, 10 rows still present. The scraper never noticed.
 - **Inject (b):** `kubectl scale statefulset/postgres --replicas=0`, then `rollout restart deploy/scraper`.
-- **Observed (b):** `gaierror: Name or service not known` (the headless Service has no endpoints), `scraper_fetch_total{outcome="error"}` went to 1. The pod stayed `1/1` and `/healthz` returned 200 (see D7). After `scale --replicas=1` the next cycle succeeded, about 5 minutes later, without a restart.
+- **Observed (b):** `gaierror: Name or service not known` (the headless Service has no endpoints), `scraper_fetch_total{outcome="error"}` went to 1. The pod stayed `1/1` and `/healthz` returned 200 (see D6). After `scale --replicas=1` the next cycle succeeded, about 5 minutes later, without a restart.
 - **Detect with:** `time() - scraper_last_success_timestamp_seconds > 900` and `rate(scraper_fetch_total{outcome="error"}[10m]) > 0`. Kubernetes health checks do not catch this case.
 - **Open question:** recovery takes one full interval (300 s). A retry inside the cycle would shorten it.
