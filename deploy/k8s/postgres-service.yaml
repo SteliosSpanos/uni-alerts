@@ -1,0 +1,18 @@
+# 'ClusterIP: None' makes this a Headless Service: no virtual ClusterIP is allocated
+# DNS queries for the Service return the Pod IPs directly instead of load-balancing through one IP 
+# Commonly used with databases / StatefulSets to target specific instances
+
+apiVersion: v1
+kind: Service 
+metadata:
+  name: postgres
+  namespace: uni-alerts
+spec:
+  clusterIP: None 
+  selector:
+    app: postgres # Routes traffic to ready Pods with label 'app: postgres'
+  ports:
+    - name: postgres
+      port: 5432 # Port exposed on the Service's ClusterIP (the client connects here)
+      targetPort: postgres # Target service port (forwards to Pod target port)
+

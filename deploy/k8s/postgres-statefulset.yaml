@@ -1,0 +1,77 @@
+# 1. A PVC claims storage from the k3d cluster (via its StorageClass / PV)
+# 2. volumeMounts mounts that storage into a folder inside the container (such as /var/lib/postgresql/data)
+# 3. PGDATA points Postgres to a subfolder inside that mount where it initializes and stores its database files and tables 
+
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  namespace: uni-alerts
+spec:
+  serviceName: postgres # Links this StatefulSet to the Headless Service named postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres # Tells StatefulSet which Pods it manages
+  template:
+    metadata:
+      labels:
+        app: postgres # Labels applied to generated Pods so the Headless Service selects them
+    spec:
+      automountServiceAccountToken: false # Good least privilege hardening when the app doesn't talk to the Kubernetes API
+      securityContext:
+        runAsNonRoot: true # Blocks containers from running as root 
+        runAsUser: 999 # the postgres user in the official image
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault # Applies the container runtime's default syscall filter
+      containers:
+        - name: postgres
+          image: postgres:17
+          ports:
+            - name: postgres
+              containerPort: 5432
+          envFrom:
+            - secretRef:
+                name: postgres-secret
+          env:
+            - name: PGDATA # Tells Postgres to initialize and store its actual database files inside a pgdata subfolder
+              value: /var/lib/postgresql/data/pgdata
+          securityContext:
+            allowPrivilegeEscalation: false # Prevents child processes from gaining more privileges than the parent
+            capabilities:
+              drop: ["ALL"] # Drops extra Linux kernel capabilities
+          readinessProbe: # Runs pg_isready every 5s 
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            periodSeconds: 5
+          livenessProbe: # Waits 30s at startup, then checks every 10s and after 6 consecutive failures kubelet restarts the container
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+          volumeMounts: # Connects the volume named data (matching volumeClaimTemplates.metdata.name: data) to the folder path /var/lib/postgresql/data inside the postgres container
+            - name: data
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates: # Instructs the StatefulSet to automatically create a PersistentVolumeClaim (PVC) 
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi

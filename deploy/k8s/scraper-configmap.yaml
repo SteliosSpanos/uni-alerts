@@ -1,0 +1,9 @@
+apiVersion: v1 
+kind: ConfigMap 
+metadata:
+  name: scraper-config 
+  namespace: uni-alerts
+data:
+  LOG_LEVEL: INFO
+  SCRAPER_INTERVAL_SECONDS: "300"
+  SCRAPER_HTTP_PORT: "8000"
