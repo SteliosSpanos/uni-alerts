@@ -9,6 +9,9 @@ dependencies = [
   "structlog",
 ]
 
+[project.optional-dependencies]
+migrate = ["alembic"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
