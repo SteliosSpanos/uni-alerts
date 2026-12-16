@@ -1,4 +1,4 @@
-.PHONY: install db db-reset migrate test lint fmt scrape image run-image
+.PHONY: install db db-reset migrate test lint fmt scrape image run-image k8s-images
 
 install:
 	uv sync --all-packages
@@ -31,3 +31,9 @@ image:
 
 run-image:
 	docker run --rm --env-file .env --network host scraper:dev
+
+K3D_CLUSTER ?= demo
+
+k8s-images: image
+	docker build -f migrations/Dockerfile -t uni-alerts-migrate:dev .
+	k3d image import scraper:dev uni-alerts-migrate:dev -c $(K3D_CLUSTER)

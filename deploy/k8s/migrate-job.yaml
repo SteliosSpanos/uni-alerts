@@ -1,0 +1,40 @@
+apiVersion: batch/v1 # Declares a one-off/completion batch Job 
+kind: Job 
+metadata:
+  name: migrate
+  namespace: uni-alerts
+spec:
+  backoffLimit: 6 # Retries failed Pods up to 6 times before marking the Job as Failed
+  template:
+    metadata:
+      labels:
+        app: migrate # Labels applied to Pods created by this Job 
+    spec:
+      restartPolicy: Never # Creates a new Pod on failure instead of restarting containers indefinitely (required for Job Pods)
+      automountServiceAccountToken: false 
+      securityContext:
+        runAsNonRoot: true 
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: uni-alerts-migrate:dev 
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: app-secret 
+                  key: DATABASE_URL
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true 
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 50m 
+              memory: 96Mi 
+            limits:
+              memory: 256Mi 
+

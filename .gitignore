@@ -5,3 +5,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 CLAUDE.md
+
+# Local-only Kubernetes Secrets (plaintext values)
+deploy/k8s/secrets.yaml
