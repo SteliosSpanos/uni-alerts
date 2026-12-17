@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -14,12 +16,14 @@ async def get_state(session: AsyncSession, source_id: str) -> SourceState:
 
 
 async def insert_new(
-    session: AsyncSession, source_id: str, items: list[Item]
+    session: AsyncSession, source_id: str, items: list[Item], *, queued: bool = False
 ) -> list[int]:
-    """Insert items, skip ones already stored. Return IDs of the new rows only"""
+    """Insert items, skip ones already stored. Return IDs of the new rows only.
+    queued=True stores the rows as already queued (baseline: never notified)"""
     if not items:
         return []
 
+    queued_at = datetime.now(UTC) if queued else None
     rows = [
         {
             "source_id": source_id,
@@ -29,6 +33,7 @@ async def insert_new(
             "summary": item.summary,
             "categories": list(item.categories),
             "published_at": item.published_at,
+            "queued_at": queued_at,
         }
         for item in items
     ]

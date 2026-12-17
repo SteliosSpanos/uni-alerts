@@ -2,7 +2,9 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     DateTime,
+    ForeignKey,
     MetaData,
     Text,
     UniqueConstraint,
@@ -41,6 +43,7 @@ class Announcement(Base):
     published_at: Mapped[datetime | None]
     # server_default runs in the PostgreSQL server rather than the application
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    queued_at: Mapped[datetime | None]
 
 
 class SourceState(Base):
@@ -52,3 +55,22 @@ class SourceState(Base):
     initialized: Mapped[bool] = mapped_column(server_default=false())
     last_ok_at: Mapped[datetime | None]
     last_error: Mapped[str | None]
+
+
+class Delivery(Base):
+    """One announcement sent to one chat. The unique key makes sending idempotent"""
+
+    __tablename__ = "deliveries"
+    __table_args__ = (
+        UniqueConstraint("announcement_id", "chat_id"),
+        CheckConstraint("status IN ('pending', 'sent')", name="status_check"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    announcement_id: Mapped[int] = mapped_column(
+        ForeignKey("announcements.id", ondelete="CASCADE")
+    )
+    chat_id: Mapped[int] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(server_default="pending")
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    sent_at: Mapped[datetime | None]

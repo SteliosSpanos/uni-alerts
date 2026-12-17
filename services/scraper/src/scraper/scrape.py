@@ -5,7 +5,15 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from alerts_core.models import SourceState
 from scraper.fetch import Fetcher
-from scraper.metrics import CYCLE_DURATION, FETCHES, LAST_SUCCESS, NEW_ANNOUNCEMENTS
+from scraper.metrics import (
+    CYCLE_DURATION,
+    FETCHES,
+    LAST_SUCCESS,
+    NEW_ANNOUNCEMENTS,
+    PUBLISH_FAILURES,
+    QUEUED,
+)
+from scraper.queue import Queue, publish_pending
 from scraper.sources.base import Source
 from scraper.store import get_state, insert_new
 
@@ -42,8 +50,9 @@ async def scrape_source(
             if not items:
                 raise EmptyFeed(source.id)  # The session will automatically rollback
 
-            new_ids = await insert_new(session, source.id, items)
-            if not state.initialized:
+            baseline = not state.initialized
+            new_ids = await insert_new(session, source.id, items, queued=baseline)
+            if baseline:
                 log.info("baseline_stored", source=source.id, count=len(new_ids))
                 new_ids = []
 
@@ -70,7 +79,9 @@ async def scrape_source(
     return new_ids
 
 
-async def run_cycle(sources: list[Source], fetcher: Fetcher, sessions: Sessions) -> int:
+async def run_cycle(
+    sources: list[Source], fetcher: Fetcher, sessions: Sessions, queue: Queue
+) -> int:
     """Scrape every source. One failure does not stop the rest. Return failures"""
     failures = 0
     # Context manager of Histogram that counts automatically how much time the loop takes
@@ -83,6 +94,13 @@ async def run_cycle(sources: list[Source], fetcher: Fetcher, sessions: Sessions)
                 FETCHES.labels(source=source.id, outcome="error").inc()
                 log.exception("source_failed", source=source.id)
                 await _record_error(sessions, source.id, repr(e))
+
+        try:
+            QUEUED.inc(await publish_pending(sessions, queue))
+        except Exception:
+            failures += 1
+            PUBLISH_FAILURES.inc()
+            log.exception("publish_failed")
     return failures
 
 

@@ -4,7 +4,7 @@ install:
 	uv sync --all-packages
 
 db:
-	docker compose up -d --wait db
+	docker compose up -d --wait db redis
 
 db-reset:
 	docker compose down -v

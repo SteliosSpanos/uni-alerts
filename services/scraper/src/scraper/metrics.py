@@ -12,6 +12,16 @@ NEW_ANNOUNCEMENTS = Counter(
     ["source"],
 )
 
+QUEUED = Counter(
+    "scraper_queued_total",
+    "Announcement IDs pushed to the Redis stream",
+)
+
+PUBLISH_FAILURES = Counter(
+    "scraper_publish_failures_total",
+    "Cycles where pushing to the Redis stream failed",
+)
+
 LAST_SUCCESS = Gauge(
     "scraper_last_success_timestamp_seconds",
     "Unix time of the last successful scrape",

@@ -4,7 +4,7 @@
 
 UniWA Alerts watches the University of West Attica department sites, and when a new announcement is posted it sends it on Telegram to every student who follows that source, category or keyword. It is a small multi-service system that runs on Kubernetes and serves real users (GDG on Campus UniWA members first). The [failure scenarios](#failure-scenarios) break it on purpose to test how it is detected and recovered.
 
-> **Status:** early development. The `scraper` (with health checks, metrics and a container image) and the shared core are built and tested. The queue, `notifier`, `api`, and Kubernetes deployment are next. Sections marked _(planned)_ describe the target design, not running code.
+> **Status:** early development. The `scraper` (with health checks, metrics and a container image) and the shared core are built and tested. The queue (outbox + Redis Stream) is built on the scraper side. The `notifier`, `api`, and the Redis deployment in Kubernetes are next. Sections marked _(planned)_ describe the target design, not running code.
 
 ---
 
@@ -47,7 +47,7 @@ flowchart LR
 | `notifier`   | Reads the stream, matches subscriptions, sends to Telegram, records deliveries               | 1+ (consumer group)            | _planned_ |
 | `api`        | Telegram webhook: `/start`, `/follow`, `/unfollow`, `/list`, `/delete`                        | 2+ with HPA (user-facing)      | _planned_ |
 | PostgreSQL   | Source of truth: announcements, source state, users, subscriptions, deliveries               | StatefulSet + PVC              | built     |
-| Redis        | Streams queue between `scraper` and `notifier`                                               | 1                              | _planned_ |
+| Redis        | Streams queue between `scraper` and `notifier` (AOF on)                                      | 1                              | built (compose only) |
 
 Every service follows the same contract: config from env vars, JSON logs to stdout, `/healthz` + `/ready`, Prometheus `/metrics`, graceful `SIGTERM` shutdown, no in-memory state.
 
@@ -64,9 +64,14 @@ Every service follows the same contract: config from env vars, JSON logs to stdo
 5. The new `etag` / `last_modified` are saved **in the same transaction** as the new rows. No DB connection is held during the HTTP fetch.
 6. On the very first scrape of a source, the rows are stored but nothing is notified (see [D3](DESIGN_DECISIONS.md#d3-first-scrape-of-a-source-is-a-silent-baseline)).
 
-### 2. Queue _(planned)_
+### 2. Queue
 
-New IDs are pushed with `XADD`. The stream carries **only the ID**. Postgres stays the single source of truth.
+New rows are stored with `announcements.queued_at = NULL` (the outbox). After each cycle `publish_pending` selects those rows (`FOR UPDATE SKIP LOCKED`), pushes their IDs with `XADD` to the `announcements` stream, and sets `queued_at`, all in one DB transaction. The stream carries **only the ID**. Postgres stays the single source of truth.
+
+- Redis down: the transaction rolls back, the rows stay `NULL`, and the next cycle retries them. The cycle counts as a failure and `scraper_publish_failures_total` rises.
+- Crash between `XADD` and the commit: the ID can be pushed twice. Delivery is at-least-once, so the `notifier` must be idempotent (`deliveries` unique key).
+- Baseline rows are stored already marked queued, so they never enter the stream.
+- The stream is trimmed to about 10,000 entries and Redis runs with AOF. See [D11](DESIGN_DECISIONS.md#d11-outbox-column-for-queue-failures) and [D12](DESIGN_DECISIONS.md#d12-redis-with-aof-and-a-capped-stream).
 
 ### 3. Notify _(planned)_
 
@@ -103,7 +108,7 @@ The crash window between `pending` and `sent` is a trade-off between at-least-on
 
 ## Observability & SLOs
 
-The `scraper` exposes `/metrics`: `scraper_fetch_total{source,outcome}`, `scraper_new_announcements_total`, `scraper_last_success_timestamp_seconds` and `scraper_cycle_duration_seconds`.
+The `scraper` exposes `/metrics`: `scraper_fetch_total{source,outcome}`, `scraper_new_announcements_total`, `scraper_queued_total`, `scraper_publish_failures_total`, `scraper_last_success_timestamp_seconds` and `scraper_cycle_duration_seconds`.
 
 _(planned)_ kube-prometheus-stack (Prometheus, Grafana, Alertmanager).
 
@@ -182,7 +187,7 @@ A Postgres outage (pod deleted, then scaled to 0) was also tried by hand. None o
 Requirements: Python 3.12+, [uv](https://docs.astral.sh/uv/), Docker.
 
 ```bash
-cp .env.example .env      # set POSTGRES_PASSWORD, DATABASE_URL and SCRAPER_USER_AGENT
+cp .env.example .env      # set POSTGRES_PASSWORD, DATABASE_URL, REDIS_URL and SCRAPER_USER_AGENT
 make install              # uv sync --all-packages
 make db                   # start Postgres (host port 5433) and wait until healthy
 make migrate              # alembic upgrade head
@@ -214,6 +219,7 @@ make run-image            # host network, reads .env
 | --------------------------- | ------------- | ------- | -------------------------------------------------------- |
 | `DATABASE_URL`              | all, Alembic  | —       | `postgresql+asyncpg://…`; required                       |
 | `LOG_LEVEL`                 | all           | `INFO`  |                                                          |
+| `REDIS_URL`                 | scraper, notifier | — | `redis://…`; required by services that use the queue     |
 | `SCRAPER_USER_AGENT`        | scraper       | —       | Required. Must include contact info.                     |
 | `SCRAPER_INTERVAL_SECONDS`  | scraper       | `300`   | Time between cycles                                      |
 | `SCRAPER_TIMEOUT_SECONDS`   | scraper       | `20.0`  | HTTP timeout                                             |
@@ -232,6 +238,7 @@ make fmt      # ruff autofix + format
 ```
 
 - Tests never hit ice.uniwa.gr. HTTP is mocked with `respx` and the feed comes from `services/scraper/tests/fixtures/ice_feed.xml`.
+- Redis tests run only when `TEST_REDIS_URL` is set (use `redis://localhost:6379/1`: the stream is deleted).
 - DB integration tests run only when `TEST_DATABASE_URL` is set. They drop all tables, so point it at `alerts_test`, **never** `alerts`.
 
 ---
@@ -247,7 +254,8 @@ Only the Telegram chat ID and the user's subscriptions are stored. `/delete` era
 - [x] `alerts-core`, first migration, `scraper` for ice.uniwa.gr with conditional requests, JSON logs, `SIGTERM` shutdown, unit + DB tests
 - [x] `/healthz` + `/metrics` on the scraper, scraper Dockerfile, `robots.txt` check
 - [x] Deploy to k3d by hand (Postgres StatefulSet, scraper Deployment, ConfigMap, Secret, probes, limits) and break it on purpose
-- [ ] Redis + `notifier` (Telegram to one user)
+- [x] Redis stream + outbox on the scraper side (`deliveries` table, migration, tests)
+- [ ] `notifier` (Telegram to one user), Redis in k3d
 - [ ] `api` + sign-ups, launch to GDG members
 - [ ] Helm chart, default-deny NetworkPolicies, HPA on `api`, Prometheus/Grafana, SLOs, CI to GHCR
 - [ ] Failure-scenario scripts

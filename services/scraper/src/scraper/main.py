@@ -7,12 +7,14 @@ import sys
 import httpx
 import structlog
 import uvicorn
+from redis.asyncio import Redis
 
 from alerts_core.db import make_engine, make_session_factory
 from alerts_core.logs import configure_logging
-from alerts_core.settings import CoreSettings
+from alerts_core.settings import CoreSettings, QueueSettings
 from scraper.fetch import Fetcher
 from scraper.metrics import init_source_metrics
+from scraper.queue import Queue
 from scraper.scrape import run_cycle
 from scraper.server import Heartbeat, make_app, make_server
 from scraper.settings import ScraperSettings
@@ -25,6 +27,7 @@ log = structlog.get_logger()
 async def run(once: bool) -> int:
     core = CoreSettings()
     settings = ScraperSettings()
+    queue_settings = QueueSettings()
     configure_logging(core.log_level)
 
     # SIGTERM (Kubernetes stop) sets the event and loop exits after current cycle
@@ -37,6 +40,12 @@ async def run(once: bool) -> int:
 
     engine = make_engine(core.database_url.get_secret_value())
     sessions = make_session_factory(engine)
+    redis = Redis.from_url(
+        queue_settings.redis_url.get_secret_value(),
+        socket_timeout=5,
+        socket_connect_timeout=5,
+    )
+    queue = Queue(redis)
     sources: list[Source] = [IceSource()]
     failures = 0
     init_source_metrics([s.id for s in sources])
@@ -61,7 +70,7 @@ async def run(once: bool) -> int:
             log.info("scraper_started", sources=[s.id for s in sources], once=once)
 
             while not stop.is_set():
-                failures = await run_cycle(sources, fetcher, sessions)
+                failures = await run_cycle(sources, fetcher, sessions, queue)
                 heartbeat.beat()
                 if once:
                     break
@@ -74,6 +83,7 @@ async def run(once: bool) -> int:
         if server is not None and server_task is not None:
             server.should_exit = True
             await server_task
+        await redis.aclose()
         await engine.dispose()
         log.info("scraper_stopped")
     return 1 if failures else 0
