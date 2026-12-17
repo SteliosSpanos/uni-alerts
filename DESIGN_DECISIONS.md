@@ -89,14 +89,14 @@ Each decision lists what was chosen, the alternatives, why, and what it costs. D
 
 ## D11. Outbox column for queue failures
 
-- **Decision:** `announcements.queued_at` is `NULL` until the ID has been pushed to the Redis stream. `publish_pending` selects `NULL` rows with `FOR UPDATE SKIP LOCKED`, runs `XADD`, then sets `queued_at`, in one DB transaction. It runs at the end of every cycle. Baseline rows are inserted with `queued_at` already set (D3).
-- **Alternatives:** `XADD` right after the insert commits (a Redis outage or a crash in between loses the notification for good, since `DO NOTHING` never returns that row again); `XADD` before the commit (a rollback leaves IDs in the stream for rows that do not exist); a separate `outbox` table (more tables for one flag); dual write with a retry in memory (state lost on restart).
-- **Why:** Postgres is the source of truth, so the "needs queueing" state lives there. A Redis failure rolls back, the row stays `NULL`, and the next cycle retries it with no extra code path. `SKIP LOCKED` keeps two overlapping scrapers (D10) from taking the same rows.
-- **Cost:** delivery is at-least-once: a crash between `XADD` and the commit pushes the ID twice, so the notifier must be idempotent via the `deliveries` unique `(announcement_id, chat_id)`. Notification waits for the end of the cycle. The migration backfills old rows as queued so deploying it does not replay the archive.
+- **Decision:** `announcements.queued_at` is `NULL` until the ID is in the Redis stream. Each cycle, `publish_pending` locks `NULL` rows (`SKIP LOCKED`), runs `XADD`, then sets `queued_at`, in one transaction. Baseline rows start already queued (D3).
+- **Alternatives:** `XADD` after commit (a crash or Redis outage loses the ID for good); `XADD` before commit (a rollback leaves IDs for rows that do not exist).
+- **Why:** Redis failure rolls back, so the row stays `NULL` and the next cycle retries it. `SKIP LOCKED` keeps overlapping scrapers (D10) apart.
+- **Cost:** at-least-once: a crash between `XADD` and commit pushes the ID twice, so the notifier must be idempotent (`deliveries` unique key).
 
 ## D12. Redis with AOF and a capped stream
 
-- **Decision:** Redis runs with `--appendonly yes` and the stream is trimmed with `MAXLEN ~ 10000`. The stream is named `announcements`, the consumer group `notifiers`, and each entry holds only `{"id": ...}`.
-- **Alternatives:** no persistence (a restart empties the queue; the outbox would not resend rows already marked queued); an unbounded stream (memory grows forever); exact `MAXLEN =` (slower, no benefit here); RabbitMQ or SQS (more to run for a few messages a day).
-- **Why:** the queue is small, but losing it silently drops notifications. AOF keeps entries across a restart. Capping bounds memory, and 10,000 entries is far more than the backlog of any outage this scale can produce. Postgres can always rebuild state, since the queue only carries IDs.
-- **Cost:** AOF needs a volume (PVC in Kubernetes) and `appendfsync everysec` can lose about a second of entries on a crash. If the notifier is down so long that unread entries are trimmed, those announcements are lost from the queue and need a manual re-queue (`UPDATE announcements SET queued_at = NULL`).
+- **Decision:** Redis runs `--appendonly yes`. The stream `announcements` is trimmed with `MAXLEN ~ 10000` and holds only the ID.
+- **Alternatives:** no persistence (a restart empties the queue); unbounded stream (memory grows forever).
+- **Why:** AOF keeps entries across a restart, and the cap bounds memory far above any realistic backlog.
+- **Cost:** needs a volume. A crash can lose about 1 s of entries. Unread entries trimmed in a very long outage need a manual re-queue (`UPDATE announcements SET queued_at = NULL`).
